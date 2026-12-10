@@ -70,3 +70,6 @@ You can preview the static frontend pages by opening `frontend/index.html` or se
 - Authentication, Patient, Bed, Admission, and Analytics REST APIs
 - Gemini-assisted decision-support & Socket.IO real-time updates
 - Security audit & end-to-end verification
+
+
+## update next time

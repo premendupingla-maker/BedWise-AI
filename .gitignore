@@ -14,18 +14,18 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# Temporary & cache files
+# Temporary  & cache files
 tmp/
 temp/
 .cache/
 *.tmp
 *.swp
 
-# Operating system files
+# Operating  system files
 .DS_Store
 Thumbs.db
 desktop.ini
 
-# Editor directories
+# Editor  directories
 .vscode/
 .idea/
