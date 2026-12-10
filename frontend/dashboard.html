@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Hospital Dashboard — BedWise AI</title>
+  <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/dashboard.css">
+  <link rel="stylesheet" href="css/responsive.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to dashboard content</a>
+
+  <div class="app-shell">
+    <aside id="app-sidebar" class="sidebar" aria-label="Hospital navigation">
+      <a href="index.html" class="sidebar-brand">
+        <img src="assets/logo.svg" alt="" width="34" height="34">
+        <span>BedWise AI</span>
+      </a>
+
+      <nav class="sidebar-nav">
+        <a href="dashboard.html" class="sidebar-link active" aria-current="page">Dashboard Overview</a>
+        <a href="patients.html" class="sidebar-link">Patient Management</a>
+        <a href="beds.html" class="sidebar-link">Bed Management</a>
+        <a href="admissions.html" class="sidebar-link">Admissions &amp; AI Triage</a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="user-summary">
+          <span id="sidebar-user-name" class="user-summary-name">Staff Member</span>
+          <span id="sidebar-user-role" class="user-summary-role">Hospital Role</span>
+        </div>
+        <button type="button" id="logout-btn" class="btn btn-outline btn-sm btn-block">Sign Out</button>
+      </div>
+    </aside>
+
+    <div class="app-main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button
+            type="button"
+            id="mobile-menu-btn"
+            class="mobile-menu-btn"
+            aria-controls="app-sidebar"
+            aria-expanded="false"
+          >Menu</button>
+          <h1 class="topbar-title">Hospital Operations Dashboard</h1>
+        </div>
+
+        <div class="topbar-right">
+          <div class="chip-tabs" role="tablist" aria-label="Dashboard perspective">
+            <button type="button" class="chip-btn active" data-dashboard-view="admin" role="tab" aria-selected="true">Admin View</button>
+            <button type="button" class="chip-btn" data-dashboard-view="clinical" role="tab" aria-selected="false">Doctor / Nurse View</button>
+          </div>
+          <span class="connection-pill" aria-live="polite">
+            <span id="api-status-dot" class="status-dot"></span>
+            <span id="api-status-text">Backend API Pending</span>
+          </span>
+          <button type="button" id="refresh-dashboard-btn" class="btn btn-outline btn-sm">Refresh</button>
+        </div>
+      </header>
+
+      <main id="main-content" class="page-content">
+        <div id="dashboard-notice" class="alert alert-info" role="status" hidden></div>
+
+        <section aria-label="Hospital key metrics">
+          <div class="kpi-grid">
+            <article class="kpi-card">
+              <div class="kpi-label">Total Hospital Beds</div>
+              <div class="kpi-value" id="kpi-total-beds">--</div>
+              <div class="kpi-meta">Registered across all wards</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">Available Beds</div>
+              <div class="kpi-value" id="kpi-available-beds">--</div>
+              <div class="kpi-meta">Ready for immediate allocation</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">Occupied Beds</div>
+              <div class="kpi-value" id="kpi-occupied-beds">--</div>
+              <div class="kpi-meta">Active inpatient occupancy</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">Reserved &amp; Maintenance</div>
+              <div class="kpi-value" id="kpi-reserved-beds">--</div>
+              <div class="kpi-meta">Held or under service</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">Currently Admitted Patients</div>
+              <div class="kpi-value" id="kpi-admitted-patients">--</div>
+              <div class="kpi-meta">Active admission records</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">Pending Admissions</div>
+              <div class="kpi-value" id="kpi-pending-admissions">--</div>
+              <div class="kpi-meta">Awaiting clinician review</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">Bed Occupancy Rate</div>
+              <div class="kpi-value" id="kpi-occupancy-rate">--%</div>
+              <div class="kpi-meta">Calculated from live bed states</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">Critical Priority Queue</div>
+              <div class="kpi-value" id="kpi-critical-queue">--</div>
+              <div class="kpi-meta">Escalated for rapid clinician check</div>
+            </article>
+          </div>
+        </section>
+
+        <section id="admin-view-section" class="dashboard-split" aria-label="Bed occupancy analytics and alerts">
+          <div class="panel">
+            <div class="panel-header">
+              <h2>Bed Occupancy &amp; Department Utilization</h2>
+              <span class="badge badge-neutral">Live Analytics</span>
+            </div>
+            <div class="chart-container">
+              <canvas id="occupancy-chart" aria-label="Bed occupancy chart" role="img"></canvas>
+              <div id="chart-empty-state" class="empty-state">
+                <h3>No Occupancy Data Loaded Yet</h3>
+                <p>Connect the Node.js &amp; MongoDB backend in the next milestone to display real-time bed occupancy charts.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h2>Notifications &amp; Escalations</h2>
+              <a href="admissions.html" class="btn btn-outline btn-sm">Open Triage Queue</a>
+            </div>
+            <div id="notifications-list" class="empty-state">
+              <h3>No Active Notifications</h3>
+              <p>New patient registrations, pending approvals, and emergency escalations will appear here in real time.</p>
+            </div>
+          </div>
+        </section>
+
+        <section id="clinical-view-section" class="panel" aria-label="Doctor and nurse pending approvals" hidden>
+          <div class="panel-header">
+            <h2>Doctor &amp; Nurse Clinical Review Queue</h2>
+            <a href="admissions.html" class="btn btn-primary btn-sm">Review &amp; Approve Allocations</a>
+          </div>
+          <div class="alert alert-warning">
+            <strong>Clinical Governance Reminder:</strong> Priority recommendations and bed matches require review and approval by an authorized clinician. Emergency care is never automatically denied.
+          </div>
+          <div id="clinical-queue-container" class="empty-state">
+            <h3>No Pending Clinical Approvals</h3>
+            <p>Incoming patient assessments awaiting doctor approval or manual override will display here once connected to the backend.</p>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" defer></script>
+  <script src="js/api.js"></script>
+  <script src="js/auth.js"></script>
+  <script src="js/dashboard.js"></script>
+</body>
+</html>
