@@ -2,7 +2,7 @@
 
 **AI-Powered Intelligent Hospital Bed Management & Patient Prioritization System**
 
-> **Current Status:** Frontend UI & Client Modules Implemented (Backend, MongoDB, and AI services will be added and updated in the next milestone).
+> **Current Status:** Frontend UI & Backend Staff Authentication / JWT Security Implemented (Patient, Bed, Admission, and AI services are scheduled for upcoming milestones).
 
 ---
 
@@ -34,42 +34,85 @@ BedWise AI/
 │   │   └── responsive.css  # Tablet & mobile breakpoints
 │   ├── js/
 │   │   ├── api.js          # Fetch API client, JWT helpers & UI utilities
-│   │   ├── auth.js         # Auth forms, validation & role-based guards
+│   │   ├── auth.js         # Auth forms, JWT session verification & role guards
 │   │   ├── dashboard.js    # Dashboard KPIs, Chart.js setup & role views
 │   │   ├── patients.js     # Patient management workflows
 │   │   ├── beds.js         # Bed filtering, creation & status updates
 │   │   └── admissions.js   # Admission triage, review & manual override flows
 │   └── assets/
 │       └── logo.svg        # BedWise AI brand mark
-├── backend/                # Folder structure initialized (implementation pending next update)
+├── backend/
 │   ├── config/
+│   │   └── db.js           # MongoDB Mongoose connection (bedwise_ai)
 │   ├── controllers/
-│   ├── models/
-│   ├── routes/
+│   │   └── authController.js # Staff register, sign in, profile & logout
 │   ├── middleware/
-│   ├── services/
-│   └── utils/
+│   │   ├── authMiddleware.js  # Bearer JWT verification & active-account check
+│   │   ├── roleMiddleware.js  # Role-based access control
+│   │   └── errorMiddleware.js # Centralized JSON error handler
+│   ├── models/
+│   │   └── User.js         # Staff user schema with bcrypt password comparison
+│   ├── routes/
+│   │   └── authRoutes.js   # /api/auth/* routes
+│   ├── services/           # Pending next milestones (priority, AI, allocation)
+│   ├── utils/
+│   │   └── token.js        # JWT signing, verification & logout revocation
+│   ├── tests/
+│   │   └── auth.test.js    # Auth & JWT integration test suite
+│   ├── app.js              # Express app, CORS & route wiring
+│   ├── server.js           # Server entry point
+│   ├── package.json
+│   └── .env.example
 ├── .gitignore
 └── README.md
 ```
 
 ---
 
-## Frontend Preview
+## Running Locally
 
-You can preview the static frontend pages by opening `frontend/index.html` or serving the `frontend/` folder with a local static server (such as VS Code Live Server or `npx serve frontend`).
+### 1. Start MongoDB & Backend API
 
-> **Note:** Because the Node.js/Express backend and MongoDB database are scheduled for the next update, API calls in `frontend/js/api.js` target `/api/*` endpoints and display clean offline/pending-backend states until the backend is running.
+1. Ensure MongoDB is running locally on `mongodb://127.0.0.1:27017` (or set `MONGO_URI` in `backend/.env`).
+2. Copy `backend/.env.example` to `backend/.env` and set a strong `JWT_SECRET`.
+3. Install dependencies and start the backend:
+
+```powershell
+cd backend
+npm install
+npm run dev
+```
+
+Available authentication endpoints:
+- `GET /api/health`
+- `POST /api/auth/register`
+- `POST /api/auth/login`
+- `GET /api/auth/profile` (JWT required)
+- `POST /api/auth/logout` (JWT required)
+- `GET /api/auth/admin-check` (JWT + `Admin` role required)
+
+### 2. Start Frontend
+
+From the project root:
+
+```powershell
+npx serve frontend
+```
+
+Open `http://localhost:3000`, register a staff account at `/register.html`, and sign in at `/login.html`.
+
+### 3. Run Authentication Tests
+
+```powershell
+cd backend
+npm test
+```
 
 ---
 
 ## Next Update (Planned)
 
-- Backend initialization (`backend/package.json`, `server.js`, `.env.example`)
-- MongoDB & Mongoose schemas (`User`, `Patient`, `Bed`, `Admission`, `AllocationHistory`)
-- Authentication, Patient, Bed, Admission, and Analytics REST APIs
+- Patient, Bed, Admission, and AllocationHistory Mongoose schemas
+- Patient, Bed, Admission, and Analytics REST APIs
 - Gemini-assisted decision-support & Socket.IO real-time updates
-- Security audit & end-to-end verification
-
-
-## update next time
+- End-to-end verification & security audit

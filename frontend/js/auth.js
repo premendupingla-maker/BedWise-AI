@@ -57,6 +57,25 @@
     const form = document.getElementById("login-form");
     if (!form) return;
 
+    const params = new URLSearchParams(global.location.search);
+    const reason = params.get("reason");
+    if (reason === "session_expired") {
+      showAuthFeedback(
+        "Your session expired or was signed out. Please sign in again.",
+        "warning"
+      );
+    } else if (reason === "auth_required") {
+      showAuthFeedback(
+        "Please sign in with your hospital staff credentials to access the portal.",
+        "info"
+      );
+    } else if (params.get("registered") === "1") {
+      showAuthFeedback(
+        "Staff account created. Sign in with your new credentials.",
+        "success"
+      );
+    }
+
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
 
@@ -208,19 +227,48 @@
     });
   }
 
-  function initAppShell() {
+  async function verifySessionAndHydrateShell() {
     const userNameEl = document.getElementById("sidebar-user-name");
     const userRoleEl = document.getElementById("sidebar-user-role");
     const logoutBtn = document.getElementById("logout-btn");
 
-    const user = API.getCurrentUser();
-    if (userNameEl && userRoleEl) {
-      if (user) {
-        userNameEl.textContent = user.fullName || user.email || "Staff Member";
-        userRoleEl.textContent = user.role || "Hospital Staff";
-      } else {
-        userNameEl.textContent = "Frontend UI Preview";
-        userRoleEl.textContent = "Sign in once backend is active";
+    if (!userNameEl || !userRoleEl) return;
+
+    const token = API.getToken();
+    const cachedUser = API.getCurrentUser();
+
+    if (cachedUser) {
+      userNameEl.textContent =
+        cachedUser.fullName || cachedUser.email || "Staff Member";
+      userRoleEl.textContent = cachedUser.role || "Hospital Staff";
+    } else {
+      userNameEl.textContent = "Frontend UI Preview";
+      userRoleEl.textContent = "Sign in once backend is active";
+    }
+
+    if (token) {
+      try {
+        const profileRes = await API.endpoints.auth.profile();
+        if (profileRes.user) {
+          API.setCurrentUser(profileRes.user);
+          userNameEl.textContent =
+            profileRes.user.fullName || profileRes.user.email || "Staff Member";
+          userRoleEl.textContent = profileRes.user.role || "Hospital Staff";
+        }
+      } catch (err) {
+        if (!err.isNetworkError && (err.status === 401 || err.status === 403)) {
+          API.clearAuth();
+          global.location.href = "login.html?reason=session_expired";
+          return;
+        }
+      }
+    } else {
+      try {
+        await API.apiRequest("/health", { method: "GET" });
+        global.location.href = "login.html?reason=auth_required";
+        return;
+      } catch (_err) {
+        // Backend is offline; keep UI preview mode active.
       }
     }
 
@@ -244,7 +292,7 @@
     initPasswordToggles();
     initLoginForm();
     initRegisterForm();
-    initAppShell();
+    verifySessionAndHydrateShell();
     if (API) {
       API.initModalClosers();
       API.initSidebarToggle();
