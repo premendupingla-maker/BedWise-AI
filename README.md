@@ -1,79 +1,70 @@
 # BedWise AI
 
-Emergency-focused, AI-assisted hospital bed management. **Phase 1: frontend only.**
+Emergency-focused, AI-assisted hospital bed management built with Vanilla JavaScript + Vite, Express.js, MongoDB + Mongoose, and the official `@google/genai` SDK.
 
-> Educational prototype. It is **not** a clinically validated medical system. The AI only *suggests*; a doctor or authorised nurse makes every final decision. The app runs in **Demo Mode - Backend Not Connected**.
+> **Educational & Non-Clinical Disclaimer:** BedWise AI is an educational prototype and is **not** a clinically validated medical system. It must not diagnose, prescribe treatment, triage emergencies, or make autonomous clinical or transfer decisions. Gemini output is advisory only; an authorized doctor or nurse must explicitly approve or reject every transfer decision.
 
-## Frontend technology
+## Technology Stack
 
-- HTML5, CSS3, JavaScript (ES modules, no framework)
-- Vite (dev server and build, the only dependency)
-- Inline Lucide-style SVG icons (no icon package)
-- Browser `localStorage` for locally entered records; no patient or bed sample data is preloaded
+- **Frontend:** HTML5, CSS3, Vanilla JavaScript (ES modules), Vite
+- **Backend:** Node.js 18+, Express.js, MongoDB, Mongoose, Zod, Helmet, `bcryptjs`, `jsonwebtoken`, `@google/genai`
+- **Persistence:** MongoDB via authenticated `/api/v1` REST APIs (no fabricated patient/bed sample data; `localStorage` is not used for hospital records or sessions)
 
-## Run it
+## Local Setup & Startup
 
-Requires Node.js 18 or newer.
+Requires Node.js 18+ and MongoDB.
+
+### 1. Start MongoDB
+
+```bash
+docker run -d --name bedwise-mongo -p 27017:27017 mongo:7
+```
+
+*(Optional for multi-document ACID transactions: start MongoDB as a replica set with `--replSet rs0` and run `rs.initiate()`. On standalone MongoDB instances, the backend automatically enforces consistency using conditional atomic `findOneAndUpdate` guards and compensating rollback.)*
+
+### 2. Start Backend
+
+```bash
+cd backend
+cp .env.example .env
+# Edit backend/.env: set MONGODB_URI, a >=32-char JWT_SECRET, and optionally GEMINI_API_KEY
+npm install
+npm run dev        # starts http://localhost:4000
+```
+
+### 3. Start Frontend
 
 ```bash
 cd frontend
+cp .env.example .env
+# VITE_API_BASE_URL defaults to http://localhost:4000/api/v1
 npm install
 npm run dev        # opens http://localhost:5173
-npm run build      # production build in frontend/dist
 ```
 
-## Project structure
+## Environment Variables & Security
 
-```text
-BedWise-AI/
-├── README.md
-├── .gitignore
-├── backend/                  # empty for now (Node.js, Express, MongoDB, Gemini next phase)
-│   └── README.md
-└── frontend/
-    ├── index.html
-    ├── package.json
-    ├── public/assets/logo.svg
-    └── src/
-        ├── main.js           # entry point
-        ├── App.js            # shell, hash router, re-render on store changes
-        ├── styles/main.css
-        ├── data/             # beds.js (bed categories and statuses)
-        ├── services/         # store.js (locally entered state; replace with API)
-        ├── components/       # icons, ui (modal/toast/badge), layout, regForm, recTable, patientView, escalation
-        ├── pages/            # the seven pages
-        └── utils/helpers.js
+- **Backend (`backend/.env`):**
+  - `MONGODB_URI` (required): MongoDB connection string. Startup fails explicitly if missing or unreachable.
+  - `JWT_SECRET` (required, >=32 chars): Signs `HttpOnly` session cookies.
+  - `CORS_ORIGIN`: Comma-separated allowed frontend origins (`http://localhost:5173` default in dev; required in production).
+  - `GEMINI_API_KEY` (optional, server-side only): Enables background Gemini advisory recommendations. Never expose in frontend files, Vite env vars, browser storage, logs, or API responses. Rotate keys periodically via your Google AI Studio / Cloud console and enforce `GEMINI_RATE_LIMIT_MAX`, `GEMINI_MAX_CONCURRENT`, and `GEMINI_MAX_OUTPUT_TOKENS` to bound usage.
+  - `GEMINI_MODEL` (default `gemini-3.8-flash`), `GEMINI_TIMEOUT_MS` (default `15000`), `GEMINI_MAX_RETRIES` (default `2`).
+  - See [backend/README.md](backend/README.md) for the complete variable list.
+- **Frontend (`frontend/.env`):**
+  - `VITE_API_BASE_URL`: Backend `/api/v1` URL only; never place API keys or secrets in Vite-prefixed variables.
+
+## Safety, AI Advisory Flow & Limitations
+
+- **Non-blocking registration:** `POST /api/v1/patients` commits the patient to MongoDB and returns immediately. Gemini review runs in the background; AI failures or missing API keys never block registration, daily monitoring, bed management, or manual emergency escalation.
+- **De-identified prompts & strict validation:** Only de-identified clinical profile fields and bed category capabilities are sent to Gemini (`store: false`). Gemini returns strict JSON (`insufficient`, `suggestedCategory`, `rationale`, `missingInformation`); extra, malformed, or unsafe fields are rejected and text is sanitized.
+- **Deterministic bed matching:** Gemini never selects or invents bed numbers. The server validates capability satisfaction against `CARE_OPTIONS` / `CATEGORY_CAPABILITIES` and selects only from persisted `Available` beds (`Reserved`, `Occupied`, `Maintenance`, and `Retired` beds are never eligible).
+- **Authoritative clinical RBAC:** Public signup only allows `Nurse`, `Doctor`, and `Hospital Staff` (defaulting to `Hospital Staff`; self-assigned `Administrator` returns `403`). Only `Doctor` and `Nurse` accounts can record observations, approve/reject transfer decisions, or discharge admitted patients.
+- **Limitations:** Educational prototype only; not clinically validated or production-certified. Password-reset email delivery is disabled by default (`EMAIL_PROVIDER=none`) and never claims an email was sent when unconfigured.
+
+## Verification Commands
+
+```bash
+cd backend && npm run check && npm test
+cd frontend && npm test && npm run build
 ```
-
-## Pages
-
-| Page | What it does |
-|---|---|
-| Dashboard | Counts from locally entered records, bed overview, quick registration, recommendations status, activity and shortcuts |
-| Emergency Registration | 5 required fields; everything else optional and shown as "Not Provided" |
-| Patient Records | Search, filter, full record and observation history |
-| Daily Monitoring | New dated observation per admitted patient, timeline, staff-recorded improvement/deterioration flags |
-| Bed Management | Add actual hospital beds, filter by category/status, and record bed status |
-| AI Bed Recommendations & Transfer Requests | Empty until a backend AI service is connected |
-| Transfer History | Log of approved and rejected decisions, reset demo data |
-
-## Beds
-
-Bed categories are labels only; bed numbers, inventory and status are entered by staff. Reserved, Maintenance and Retired beds never count as Available.
-
-## Data and recommendations
-
-No fictional patient or bed records are loaded. New browser storage starts empty, and records are entered by staff. AI recommendations are unavailable until a backend service is connected; the frontend does not generate simulated recommendations.
-
-## Approval flow (demo)
-
-The recommendation decision workflow requires recommendations from a connected backend. No transfer decisions are fabricated by the frontend.
-
-## Safety and performance
-
-- Registration saves immediately and never waits for AI; AI runs in the background.
-- Missing data is never generated.
-
-## Next phase
-
-Replace `store.js` and `mockAiService.js` with API calls to the `backend/` folder (Node.js, Express.js, MongoDB, Gemini API, authentication).

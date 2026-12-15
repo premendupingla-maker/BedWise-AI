@@ -1,9 +1,15 @@
 import { esc, val, fmt, typeLabel, isEmpty, NP } from '../utils/helpers.js';
 import { CATEGORIES } from '../data/beds.js';
+import { store } from '../services/store.js';
 import { badge, KIND } from './ui.js';
 
 const row = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
-export const bedText = (p) => (p.bed ? `Bed ${p.bed} (${CATEGORIES[p.bed < 151 ? 'ICU' : p.bed < 301 ? 'General' : p.bed < 401 ? 'Oxygen' : 'Cardiac'].label})` : p.type === 'candidate' ? 'Not admitted' : NP);
+export const bedText = (p) => {
+  if (!p.bed) return p.type === 'candidate' ? 'Not admitted' : NP;
+  const bedObj = store.bed(p.bed);
+  const categoryLabel = bedObj ? CATEGORIES[bedObj.category]?.label : null;
+  return categoryLabel ? `Bed ${p.bed} (${categoryLabel})` : `Bed ${p.bed}`;
+};
 
 export const patientSummary = (p) => `<dl class="dl">
   ${row('Patient ID', esc(p.id))}${row('Age / Gender', `${val(p.age)} / ${val(p.gender)}`)}${row('Patient Type', badge(typeLabel(p.type), KIND[p.type]))}${row('Current Bed', bedText(p))}

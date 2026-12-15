@@ -1,11 +1,12 @@
 import { CARE_OPTIONS } from '../data/beds.js';
 import { store } from '../services/store.js';
+import { getCurrentUser } from '../services/auth.js';
 import { toast } from './ui.js';
 
 const req = (id, label, input) => `<div class="field"><label for="${id}">${label} <span class="req" aria-hidden="true">*</span></label>${input}<small class="err" id="${id}-e" hidden>Required</small></div>`;
 const opt = (id, label, ph, extra = '') => `<div class="field"><label for="${id}">${label}</label><input id="${id}" name="${id}" ${extra} placeholder="${ph}"></div>`;
 
-export const careBoxes = (checked = [], prefix = 'cr') => CARE_OPTIONS.map((c, i) => `<label class="check"><input type="checkbox" name="${prefix}" value="${c}" ${checked.includes(c) ? 'checked' : ''}> ${c}</label>`).join('');
+export const careBoxes = (checked = [], prefix = 'cr') => CARE_OPTIONS.map((c) => `<label class="check"><input type="checkbox" name="${prefix}" value="${c}" ${checked.includes(c) ? 'checked' : ''}> ${c}</label>`).join('');
 
 export function renderRegForm({ compact = false } = {}) {
   return `<form class="reg-form" novalidate>
@@ -29,14 +30,19 @@ export function renderRegForm({ compact = false } = {}) {
       <div class="field"><label for="${compact ? 'c' : 'f'}-notes">Additional Notes</label><textarea id="${compact ? 'c' : 'f'}-notes" name="notes" rows="2"></textarea></div>
     </details>
     <button class="btn primary big" type="submit">Save Candidate</button>
-    <p class="hint">Only the starred fields are needed. Missing values stay "Not Provided". AI review is not connected.</p>
+    <p class="hint">Only the starred fields are needed. Missing values stay "Not Provided". Saves directly to MongoDB without waiting for AI.</p>
   </form>`;
 }
 
 export function bindRegForm(form) {
   if (!form) return;
-  form.addEventListener('submit', (e) => {
+  form.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (!getCurrentUser()) {
+      toast('Please log in before registering a patient.', 'err');
+      return;
+    }
+
     const fd = new FormData(form);
     const g = (k) => String(fd.get(k) ?? '').trim();
     const bad = ['name', 'age', 'gender', 'problem', 'condition'].filter((k) => !g(k) || (k === 'age' && !(Number(g(k)) >= 0 && Number(g(k)) <= 130)));
@@ -46,16 +52,46 @@ export function bindRegForm(form) {
       const er = form.querySelector(`#${el.id}-e`);
       if (er) er.hidden = !isBad;
     });
-    if (bad.length) { form.querySelector(`[name="${bad[0]}"]`).focus(); toast('Please fill the required fields.', 'err'); return; }
-    const num = (k) => (g(k) === '' ? '' : Number(g(k)));
-    const p = store.registerPatient({
-      name: g('name'), age: Number(g('age')), gender: g('gender'), problem: g('problem'), condition: g('condition'),
-      bloodGroup: g('bloodGroup'), notes: g('notes'),
-      vitals: { hr: num('hr'), bp: g('bp'), spo2: num('spo2'), temp: num('temp'), weight: num('weight') },
-      careReq: [...form.querySelectorAll('input[type=checkbox]:checked')].map((c) => c.value),
-    });
-    toast(`Candidate saved: ${p.name} (${p.id}).`);
-    form.reset();
-    form.querySelector('[name="name"]').focus();
+    if (bad.length) {
+      form.querySelector(`[name="${bad[0]}"]`).focus();
+      toast('Please fill the required fields.', 'err');
+      return;
+    }
+
+    const numOrNull = (k) => (g(k) === '' ? null : Number(g(k)));
+    const submitBtn = form.querySelector('[type="submit"]');
+    const originalLabel = submitBtn.textContent;
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Saving...';
+
+    try {
+      const p = await store.registerPatient({
+        name: g('name'),
+        age: Number(g('age')),
+        gender: g('gender'),
+        problem: g('problem'),
+        condition: g('condition'),
+        bloodGroup: g('bloodGroup'),
+        notes: g('notes'),
+        vitals: {
+          hr: numOrNull('hr'),
+          bp: g('bp'),
+          spo2: numOrNull('spo2'),
+          temp: numOrNull('temp'),
+          weight: numOrNull('weight'),
+        },
+        careReq: [...form.querySelectorAll('input[type=checkbox]:checked')].map((c) => c.value),
+      });
+      toast(`Candidate saved: ${p.name} (${p.id}).`);
+      form.reset();
+      form.querySelector('[name="name"]')?.focus();
+    } catch (err) {
+      toast(err.message || 'Could not register patient.', 'err');
+    } finally {
+      if (submitBtn.isConnected) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = originalLabel;
+      }
+    }
   });
 }

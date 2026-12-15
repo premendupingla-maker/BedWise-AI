@@ -1,6 +1,6 @@
 import { shell } from './components/layout.js';
 import { renderAuth } from './components/authView.js';
-import { getCurrentUser, signOut } from './services/auth.js';
+import { getCurrentUser, onAuthChange, signOut } from './services/auth.js';
 import { openEscalation } from './components/escalation.js';
 import { store } from './services/store.js';
 import dashboard from './pages/DashboardPage.js';
@@ -17,36 +17,32 @@ export function startApp(root) {
   let page = dashboard;
   let appVisible = true;
   let authOverlay = null;
+  let lastUserId = getCurrentUser()?.id || null;
 
   const render = () => {
     if (!appVisible) return;
     const view = root.querySelector('#view');
+    if (!view) return;
     const key = location.hash.replace('#/', '') || 'dashboard';
     page = routes[key] || dashboard;
     const a = document.activeElement;
-    const id = a && a.id, pos = a?.selectionStart;
+    const id = a && a.id;
+    const pos = a?.selectionStart;
     view.innerHTML = page.render();
     document.title = `${page.title} | BedWise AI`;
     root.querySelectorAll('[data-nav]').forEach((l) => l.classList.toggle('active', l.dataset.nav === (routes[key] ? key : 'dashboard')));
+    view.querySelectorAll('[data-retry-store]').forEach((btn) => {
+      btn.addEventListener('click', () => { store.refresh(); });
+    });
+    view.querySelectorAll('[data-open-login]').forEach((btn) => {
+      btn.addEventListener('click', openLogin);
+    });
     page.mount?.(view);
     const el = id && document.getElementById(id);
-    if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch { /* not a text input */ } }
-  };
-
-  const showApp = () => {
-    root.innerHTML = shell(getCurrentUser());
-    const view = root.querySelector('#view');
-    root.querySelector('#escalate').addEventListener('click', openEscalation);
-    root.querySelector('#menu').addEventListener('click', () => root.querySelector('#sidebar').classList.toggle('open'));
-    root.querySelector('#login')?.addEventListener('click', openLogin);
-    root.querySelector('#logout')?.addEventListener('click', () => { signOut(); showApp(); });
-    root.querySelector('#gsearch').addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter') return;
-      store.ui.globalSearch = e.target.value.trim();
-      e.target.value = '';
-      if (location.hash === '#/records') render(); else location.hash = '#/records';
-    });
-    render();
+    if (el) {
+      el.focus();
+      try { el.setSelectionRange(pos, pos); } catch { /* not a text input */ }
+    }
   };
 
   const openLogin = () => {
@@ -62,25 +58,63 @@ export function startApp(root) {
     const onAuthKey = (event) => { if (event.key === 'Escape') closeLogin(); };
     authOverlay.addEventListener('click', (event) => { if (event.target === authOverlay) closeLogin(); });
     document.addEventListener('keydown', onAuthKey);
-    renderAuth(authOverlay, () => {
-      closeLogin();
-      location.hash = '#/dashboard';
-      showApp();
-    }, closeLogin);
+    renderAuth(
+      authOverlay,
+      async () => {
+        closeLogin();
+        location.hash = '#/dashboard';
+        await store.refresh();
+        showApp();
+      },
+      closeLogin
+    );
   };
+
+  const showApp = () => {
+    root.innerHTML = shell(getCurrentUser());
+    root.querySelector('#escalate').addEventListener('click', openEscalation);
+    root.querySelector('#menu').addEventListener('click', () => root.querySelector('#sidebar').classList.toggle('open'));
+    root.querySelector('#login')?.addEventListener('click', openLogin);
+    root.querySelector('#logout')?.addEventListener('click', async () => {
+      await signOut();
+      store.clear();
+      showApp();
+    });
+    root.querySelector('#gsearch').addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      store.ui.globalSearch = e.target.value.trim();
+      e.target.value = '';
+      if (location.hash === '#/records') render();
+      else location.hash = '#/records';
+    });
+    render();
+  };
+
+  onAuthChange((user) => {
+    const nextUserId = user?.id || null;
+    if (nextUserId !== lastUserId) {
+      lastUserId = nextUserId;
+      if (!nextUserId) {
+        store.clear();
+      }
+      showApp();
+    }
+  });
 
   window.addEventListener('hashchange', () => {
     if (!appVisible) return;
-    root.querySelector('#sidebar').classList.remove('open');
+    root.querySelector('#sidebar')?.classList.remove('open');
     render();
     window.scrollTo(0, 0);
-    root.querySelector('#view').focus();
+    root.querySelector('#view')?.focus();
   });
+
   store.subscribe(() => {
     if (!appVisible) return;
     if (page.static) return;
-    if (document.activeElement?.closest?.('.reg-form')) return; // never wipe a form being typed in
+    if (document.activeElement?.closest?.('.reg-form')) return;
     render();
   });
+
   showApp();
 }

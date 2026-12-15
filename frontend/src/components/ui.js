@@ -5,6 +5,18 @@ export const badge = (text, kind = 'gray') => `<span class="badge b-${kind}">${e
 export const KIND = { Available: 'green', Occupied: 'red', Reserved: 'amber', Maintenance: 'amber', Retired: 'gray', Pending: 'amber', Approved: 'green', Rejected: 'red', candidate: 'teal', admitted: 'blue' };
 export const empty = (msg) => `<div class="empty">${icon('folder', 28)}<p>${esc(msg)}</p></div>`;
 export const loading = (msg = 'Loading...') => `<div class="empty" role="status"><span class="spinner"></span><p>${esc(msg)}</p></div>`;
+export const authRequiredBanner = () =>
+  `<div class="alert info" role="status"><strong>Staff sign-in required.</strong> Sign in to load and manage hospital records. <button type="button" class="btn small primary" data-open-login>Log in</button></div>`;
+export const storeStatusBanner = (user, state) => {
+  if (!user) return authRequiredBanner();
+  if (state.error) {
+    return `<div class="alert err" role="alert"><strong>Could not sync with backend.</strong> ${esc(state.error)} <button type="button" class="btn small" data-retry-store>Retry</button></div>`;
+  }
+  if (state.loading && !state.loaded) {
+    return loading('Loading hospital records...');
+  }
+  return '';
+};
 
 export function toast(msg, kind = 'ok') {
   let box = document.getElementById('toasts');

@@ -1,7 +1,9 @@
 import { store } from '../services/store.js';
+import { getCurrentUser } from '../services/auth.js';
 import { CATEGORIES } from '../data/beds.js';
+import { storeStatusBanner } from '../components/ui.js';
 import { renderRegForm, bindRegForm } from '../components/regForm.js';
-import { renderRecTable, bindRecTable, aiBanner } from '../components/recTable.js';
+import { renderRecTable, bindRecTable, aiBanner, bindAiBanner } from '../components/recTable.js';
 import { openEscalation } from '../components/escalation.js';
 import { icon } from '../components/icons.js';
 import { esc, fmt } from '../utils/helpers.js';
@@ -11,10 +13,12 @@ const card = (label, value, cls, sub = '') => `<div class="stat ${cls}"><span>${
 export default {
   title: 'Dashboard',
   render() {
+    const user = getCurrentUser();
+    const banner = storeStatusBanner(user, store.state);
     const s = store.stats();
     const pct = (n) => (s.total ? Math.round((n / s.total) * 100) : 0);
     const pending = store.state.recs.filter((r) => r.status === 'Pending').slice(0, 5);
-    const bars = Object.entries(CATEGORIES).filter(([k]) => s.byCat[k].total > 0).map(([k, c]) => {
+    const bars = Object.entries(CATEGORIES).filter(([k]) => s.byCat[k]?.total > 0).map(([k, c]) => {
       const x = s.byCat[k], w = (n) => (n / x.total) * 100;
       return `<div class="bar-row"><div class="bar-l"><strong>${c.label}</strong></div>
         <div class="bar" role="img" aria-label="${x.Available} available, ${x.Occupied} occupied, ${x.Reserved} reserved, ${x.Maintenance} maintenance, ${x.Retired} retired of ${x.total}">
@@ -23,12 +27,13 @@ export default {
     }).join('');
     const act = store.state.activity.slice(0, 6).map((a) => `<li><span>${esc(a.text)}</span><small>${fmt(a.at)}</small></li>`).join('');
     return `<div class="page-h"><div><h1>Welcome to BedWise AI</h1><p>Current records entered by hospital staff.</p></div></div>
+    ${banner}
     ${aiBanner()}
     <section class="stats">
       ${card('Total Beds', s.total, 'navy', s.total ? 'In current inventory' : 'No inventory entered')}${card('Available Beds', s.available, 'green', s.total ? `${pct(s.available)}% of current inventory` : 'No inventory entered')}
       ${card('Occupied Beds', s.occupied, 'red', s.total ? `${pct(s.occupied)}% of current inventory` : 'No inventory entered')}${card('Reserved Beds', s.reserved, 'amber', s.total ? 'Not counted as available' : 'No inventory entered')}
       ${card('Maintenance Beds', s.maintenance, 'amber', s.total ? 'Not counted as available' : 'No inventory entered')}${card('New Candidates', s.candidates, 'teal', 'Current patient records')}
-      ${card('Admitted Patients', s.admitted, 'blue', 'Current patient records')}${card('Pending AI Reviews', s.pending, 'amber', 'AI service not connected')}
+      ${card('Admitted Patients', s.admitted, 'blue', 'Current patient records')}${card('Pending AI Reviews', s.pending, 'amber', store.state.ai?.status === 'unavailable' ? 'AI service unavailable' : store.state.ai?.status === 'loading' ? 'AI review running' : 'Awaiting clinician decision')}
     </section>
     <section class="cols">
       <div class="card"><h2>${icon('userplus')} Quick emergency registration</h2>${renderRegForm({ compact: true })}</div>
@@ -47,6 +52,7 @@ export default {
   mount(el) {
     bindRegForm(el.querySelector('.reg-form'));
     bindRecTable(el);
-    el.querySelector('#dash-esc').addEventListener('click', openEscalation);
+    bindAiBanner(el);
+    el.querySelector('#dash-esc')?.addEventListener('click', openEscalation);
   },
 };

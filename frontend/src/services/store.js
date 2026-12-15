@@ -1,129 +1,254 @@
-// Current records are entered by staff and persisted locally until the backend is connected.
-import { CATEGORIES, BED_STATUSES } from '../data/beds.js';
+import { CATEGORIES } from '../data/beds.js';
+import { api } from './api.js';
 import { getCurrentUser } from './auth.js';
 
-const KEY = 'bedwise-current-v2';
-const LEGACY_KEY = 'bedwise-demo-v1';
 const subs = new Set();
-let state;
 
-const emptyState = () => ({ beds: [], patients: [], recs: [], history: [], escalations: [], activity: [],
-  nextPatient: 1, nextRec: 1, nextHist: 1, ai: { status: 'unavailable' } });
-const load = () => {
-  try {
-    const saved = JSON.parse(localStorage.getItem(KEY));
-    return Array.isArray(saved?.beds) && Array.isArray(saved?.patients) ? saved : null;
-  } catch { return null; }
-};
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* storage unavailable */ } };
-const emit = () => subs.forEach((f) => f());
-const log = (text) => { state.activity.unshift({ at: new Date().toISOString(), text }); state.activity.length = Math.min(state.activity.length, 30); };
-const currentStaff = () => {
-  const user = getCurrentUser();
-  return user ? `${user.name} (${user.role})` : 'Staff member';
-};
+function emptyStats() {
+  const byCat = Object.fromEntries(
+    Object.keys(CATEGORIES).map((category) => [
+      category,
+      { total: 0, Available: 0, Occupied: 0, Reserved: 0, Maintenance: 0, Retired: 0 },
+    ])
+  );
+  return {
+    total: 0,
+    available: 0,
+    occupied: 0,
+    reserved: 0,
+    maintenance: 0,
+    retired: 0,
+    candidates: 0,
+    admitted: 0,
+    discharged: 0,
+    pending: 0,
+    byCat,
+  };
+}
+
+function emptyState() {
+  return {
+    beds: [],
+    patients: [],
+    recs: [],
+    history: [],
+    escalations: [],
+    activity: [],
+    dashboardStats: emptyStats(),
+    ai: { status: 'unavailable' },
+    loading: false,
+    loaded: false,
+    error: null,
+  };
+}
+
+let state = emptyState();
+let aiPollTimer = null;
+let aiPollAttempts = 0;
+const emit = () => subs.forEach((fn) => fn());
+
+function stopAiPolling() {
+  if (aiPollTimer) {
+    clearTimeout(aiPollTimer);
+    aiPollTimer = null;
+  }
+}
+
+function scheduleAiPolling(storeApi) {
+  stopAiPolling();
+  if (state.ai?.status === 'loading' && getCurrentUser() && aiPollAttempts < 6) {
+    aiPollAttempts += 1;
+    aiPollTimer = setTimeout(() => {
+      storeApi.refresh().catch(() => {});
+    }, 2500);
+  } else if (state.ai?.status !== 'loading') {
+    aiPollAttempts = 0;
+  }
+}
+
+function upsertPatientRecord(patient) {
+  const idx = state.patients.findIndex((p) => p.id === patient.id);
+  if (idx >= 0) {
+    state.patients[idx] = { ...state.patients[idx], ...patient };
+  } else {
+    state.patients.unshift(patient);
+  }
+}
 
 export const store = {
   ui: { globalSearch: '' },
-  get state() { return state; },
-  subscribe(f) { subs.add(f); return () => subs.delete(f); },
-  init() {
-    try { localStorage.removeItem(LEGACY_KEY); } catch { /* ignore */ }
-    state = load() || emptyState();
-    state.ai = { status: 'unavailable' };
-    save();
+  get state() {
+    return state;
   },
+  subscribe(fn) {
+    subs.add(fn);
+    return () => subs.delete(fn);
+  },
+
+  clear() {
+    stopAiPolling();
+    aiPollAttempts = 0;
+    state = emptyState();
+    emit();
+  },
+
+  async init() {
+    if (!getCurrentUser()) {
+      this.clear();
+      return;
+    }
+    await this.refresh();
+  },
+
+  async refresh() {
+    if (!getCurrentUser()) {
+      this.clear();
+      return;
+    }
+
+    stopAiPolling();
+    state.loading = true;
+    state.error = null;
+    emit();
+
+    try {
+      const [dashRes, patientsRes, bedsRes, recsRes, transfersRes, escRes] = await Promise.all([
+        api.get('/dashboard'),
+        api.get('/patients?limit=200'),
+        api.get('/beds?limit=200'),
+        api.get('/recommendations?limit=200'),
+        api.get('/transfers?limit=200'),
+        api.get('/escalations?limit=50'),
+      ]);
+
+      const prevObservationsById = new Map(
+        state.patients
+          .filter((p) => Array.isArray(p.observations))
+          .map((p) => [p.id, p.observations])
+      );
+
+      const patients = (patientsRes.data?.items || []).map((p) => ({
+        ...p,
+        observations: Array.isArray(p.observations)
+          ? p.observations
+          : prevObservationsById.get(p.id) || [],
+      }));
+
+      state = {
+        beds: bedsRes.data?.items || [],
+        patients,
+        recs: recsRes.data?.items || [],
+        history: transfersRes.data?.items || [],
+        escalations: escRes.data?.items || [],
+        activity: dashRes.data?.recentActivity || [],
+        dashboardStats: dashRes.data?.stats || emptyStats(),
+        ai: dashRes.data?.ai || { status: 'unavailable' },
+        loading: false,
+        loaded: true,
+        error: null,
+      };
+      scheduleAiPolling(this);
+    } catch (err) {
+      state.loading = false;
+      state.error = err?.message || 'Failed to load hospital records from backend.';
+    }
+
+    emit();
+  },
+
   patient: (id) => state.patients.find((p) => p.id === id),
   bed: (no) => state.beds.find((b) => b.no === Number(no)),
 
   stats() {
-    const c = (s) => state.beds.filter((b) => b.status === s).length;
-    const byCat = Object.fromEntries(Object.keys(CATEGORIES).map((category) => [category, {
-      total: 0, Available: 0, Occupied: 0, Reserved: 0, Maintenance: 0, Retired: 0,
-    }]));
-    state.beds.forEach((b) => {
-      const x = (byCat[b.category] ||= { total: 0, Available: 0, Occupied: 0, Reserved: 0, Maintenance: 0, Retired: 0 });
-      x.total++; x[b.status]++;
-    });
-    return { total: state.beds.length, available: c('Available'), occupied: c('Occupied'), reserved: c('Reserved'), maintenance: c('Maintenance'),
-      retired: c('Retired'), candidates: state.patients.filter((p) => p.type === 'candidate').length,
-      admitted: state.patients.filter((p) => p.type === 'admitted').length, pending: state.recs.filter((r) => r.status === 'Pending').length, byCat };
+    return state.dashboardStats || emptyStats();
   },
 
-  // Registration never waits for AI: the patient is saved first, AI runs in the background.
-  registerPatient(d) {
-    const p = { id: `P-${state.nextPatient++}`, type: 'candidate', bed: null, registeredAt: new Date().toISOString(), updatedAt: new Date().toISOString(), observations: [], ...d };
-    state.patients.unshift(p);
-    log(`New candidate registered: ${p.name} (${p.id})`);
-    save(); emit();
-    return p;
+  async loadPatient(id) {
+    const res = await api.get(`/patients/${encodeURIComponent(id)}`);
+    const patient = res.data.patient;
+    upsertPatientRecord(patient);
+    emit();
+    return patient;
   },
 
-  addObservation(pid, o) {
-    const p = this.patient(pid);
-    const entry = { id: `O-${Date.now()}`, at: new Date().toISOString(), by: currentStaff(), note: o.note, trend: o.trend || '', vitals: o.vitals, careReq: o.careReq };
-    p.observations.push(entry); // previous records are never overwritten
-    Object.entries(o.vitals).forEach(([k, v]) => { if (v !== '') p.vitals[k] = v; });
-    p.careReq = o.careReq;
-    p.updatedAt = entry.at;
-    log(`Daily observation saved for ${p.name}`);
-    save(); emit();
+  // Registration saves promptly to MongoDB and never waits for AI.
+  async registerPatient(data) {
+    const res = await api.post('/patients', data);
+    const patient = res.data.patient;
+    aiPollAttempts = 0;
+    await this.refresh();
+    return patient;
   },
 
-  setBedStatus(no, status) {
-    const b = this.bed(no);
-    if (b.status === 'Occupied' && b.patientId) throw new Error('Occupied beds linked to a patient must be changed through the patient record.');
-    b.status = status;
-    log(`Bed ${no} set to ${status}`);
-    save(); emit();
+  async loadRecommendation(id) {
+    const res = await api.get(`/recommendations/${encodeURIComponent(id)}`);
+    return res.data.recommendation;
   },
 
-  logEscalation(note) { state.escalations.unshift({ at: new Date().toISOString(), note }); log('Manual emergency escalation logged'); save(); emit(); },
+  async retryAiReview(patientId = null) {
+    const path = patientId
+      ? `/recommendations/patients/${encodeURIComponent(patientId)}/retry`
+      : '/recommendations/retry';
+    const res = await api.post(path, {});
+    aiPollAttempts = 0;
+    await this.refresh();
+    return res.data;
+  },
 
-  // Human decisions are recorded separately from any future AI service.
-  decide(recId, action, humanChoice = null) {
-    const r = state.recs.find((x) => x.id === recId);
-    const p = this.patient(r.patientId);
-    const now = new Date().toISOString();
-    const targetCategory = action === 'approve' && humanChoice ? humanChoice.category : r.suggestedCategory;
-    const targetBed = action === 'approve' && humanChoice ? humanChoice.bed : r.suggestedBed;
-    if (action === 'approve') {
-      Object.assign(r, { humanCategory: targetCategory, humanBed: targetBed });
+  async addObservation(pid, observation) {
+    const res = await api.post(`/patients/${encodeURIComponent(pid)}/observations`, observation);
+    await this.refresh();
+    if (res.data?.patient) {
+      upsertPatientRecord(res.data.patient);
+      emit();
     }
-    const entry = { id: `T-${state.nextHist++}`, recId, patientId: p.id, name: p.name, type: p.type, from: p.bed ? `Bed ${p.bed}` : 'New Admission',
-      to: targetBed ? `Bed ${targetBed} (${targetCategory})` : targetCategory || '-', at: now, approver: currentStaff() };
-    if (action === 'approve') {
-      const nb = targetBed && this.bed(targetBed);
-      if (!nb || nb.status !== 'Available') throw new Error('The selected bed is no longer available. Choose another available bed.');
-      if (p.bed) Object.assign(this.bed(p.bed), { status: 'Available', patientId: null });
-      Object.assign(nb, { status: 'Occupied', patientId: p.id });
-      p.bed = nb.no; p.type = 'admitted'; p.updatedAt = now;
-      Object.assign(r, { status: 'Approved' }); entry.outcome = 'Approved';
-      log(`${p.name} moved to bed ${nb.no} (approved, demo)`);
-    } else {
-      Object.assign(r, { status: 'Rejected' }); entry.outcome = 'Rejected';
-      log(`Recommendation for ${p.name} rejected (demo)`);
-    }
-    Object.assign(r, { approvedBy: APPROVER, decidedAt: now });
-    state.history.unshift(entry);
-    save(); emit();
+    return res.data;
   },
 
-  addBed({ category, no, status = 'Available' }) {
-    if (!CATEGORIES[category]) throw new Error('Please select a valid bed category.');
-    if (!BED_STATUSES.includes(status)) throw new Error('Please select a valid bed status.');
-    let bedNo = no ? Number(no) : null;
-    if (!bedNo) {
-      bedNo = Math.max(0, ...state.beds.map((bed) => bed.no)) + 1;
-    }
-    if (!Number.isInteger(bedNo) || bedNo < 1) throw new Error('Enter a valid bed number.');
-    if (state.beds.some((b) => b.no === bedNo)) throw new Error(`Bed ${bedNo} already exists.`);
-    state.beds.push({ no: bedNo, category, status, patientId: null });
-    state.beds.sort((a, b) => a.no - b.no);
-    log(`Bed ${bedNo} added (${CATEGORIES[category].label})`);
-    save(); emit();
-    return state.beds.find((b) => b.no === bedNo);
+  async dischargePatient(pid) {
+    const res = await api.post(`/patients/${encodeURIComponent(pid)}/discharge`, {});
+    await this.refresh();
+    return res.data.patient;
   },
 
-  reset() { try { localStorage.removeItem(KEY); } catch { /* ignore */ } state = emptyState(); save(); emit(); },
+  async addBed({ category, no, status = 'Available' }) {
+    const payload = {
+      category,
+      status,
+      ...(no ? { no: Number(no) } : {}),
+    };
+    const res = await api.post('/beds', payload);
+    await this.refresh();
+    return res.data.bed;
+  },
+
+  async setBedStatus(no, status) {
+    const res = await api.patch(`/beds/${Number(no)}/status`, { status });
+    await this.refresh();
+    return res.data.bed;
+  },
+
+  async logEscalation(input) {
+    const payload =
+      typeof input === 'string'
+        ? { note: input }
+        : {
+            note: input.note,
+            contacted: input.contacted || '',
+            ...(input.patientId ? { patientId: input.patientId } : {}),
+          };
+    const res = await api.post('/escalations', payload);
+    await this.refresh();
+    return res.data.escalation;
+  },
+
+  async decide(recId, action, humanChoice = null) {
+    const payload =
+      action === 'approve' && humanChoice
+        ? { action, category: humanChoice.category, bed: Number(humanChoice.bed) }
+        : { action };
+    const res = await api.post(`/recommendations/${encodeURIComponent(recId)}/decide`, payload);
+    await this.refresh();
+    return res.data;
+  },
 };
