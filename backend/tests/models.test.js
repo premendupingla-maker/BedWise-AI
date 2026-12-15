@@ -11,6 +11,39 @@ import {
   TransferHistory,
   User,
 } from '../src/models/index.js';
+import { buildInitialBedInventory } from '../src/db/seedBeds.js';
+import { buildDemoAdmissions, DEMO_ADMISSION_NOTE } from '../src/db/demoAdmissions.js';
+
+test('initial bed inventory contains all 500 beds in the requested categories', () => {
+  const beds = buildInitialBedInventory();
+
+  assert.equal(beds.length, 500);
+  assert.deepEqual(beds[0], { no: 1, category: 'General', status: 'Available' });
+  assert.deepEqual(beds[199], { no: 200, category: 'General', status: 'Available' });
+  assert.deepEqual(beds[200], { no: 201, category: 'ICU', status: 'Available' });
+  assert.deepEqual(beds[249], { no: 250, category: 'ICU', status: 'Available' });
+  assert.deepEqual(beds[250], { no: 251, category: 'Oxygen', status: 'Available' });
+  assert.deepEqual(beds[399], { no: 400, category: 'Oxygen', status: 'Available' });
+  assert.deepEqual(beds[400], { no: 401, category: 'Cardiac', status: 'Available' });
+  assert.deepEqual(beds[499], { no: 500, category: 'Cardiac', status: 'Available' });
+});
+
+test('demo admissions contain 200 unique, clearly marked examples across all categories', () => {
+  const admissions = buildDemoAdmissions();
+  const counts = admissions.reduce((totals, admission) => {
+    totals[admission.category] = (totals[admission.category] || 0) + 1;
+    return totals;
+  }, {});
+
+  assert.equal(admissions.length, 200);
+  assert.equal(new Set(admissions.map((admission) => admission.name)).size, 200);
+  assert.equal(new Set(admissions.map((admission) => admission.problem)).size, 20);
+  assert.deepEqual(
+    counts,
+    { General: 80, ICU: 20, Oxygen: 60, Cardiac: 40 }
+  );
+  assert.equal(DEMO_ADMISSION_NOTE.startsWith('DEMO DATA ONLY:'), true);
+});
 
 test('User model normalizes username/email and strips sensitive auth fields on serialization', async () => {
   const user = new User({

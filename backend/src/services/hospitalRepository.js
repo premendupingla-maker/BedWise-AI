@@ -108,12 +108,12 @@ export function createMongooseHospitalRepository() {
     },
 
     async listBeds({ q = '', category = '', status = '', page = 1, limit = 200 }) {
-      const filter = {};
+      const filter = { no: { $exists: true } };
       if (category) filter.category = category;
       if (status) filter.status = status;
 
       const docs = await Bed.find(filter)
-        .populate('patientRef', 'id name')
+        .populate('patientRef', 'id name problem')
         .sort({ no: 1 });
 
       const mapped = docs.map((doc) => {
@@ -124,6 +124,7 @@ export function createMongooseHospitalRepository() {
           ...json,
           patientRef: doc.patientRef?._id ? String(doc.patientRef._id) : json.patientRef,
           patientName,
+          patientProblem: doc.patientRef?.problem || '',
         };
       });
 
@@ -173,7 +174,7 @@ export function createMongooseHospitalRepository() {
     },
 
     async createBed(data, session = null) {
-      const bed = new Bed(data);
+      const bed = new Bed({ ...data, bedNumber: data.no });
       await bed.save(session ? { session } : undefined);
       return bed.toJSON();
     },
@@ -484,6 +485,7 @@ export function createMongooseHospitalRepository() {
       const [bedAgg, patientAgg, pendingRecs, recentActivityDocs, pendingRecDocs] =
         await Promise.all([
           Bed.aggregate([
+            { $match: { no: { $exists: true } } },
             {
               $group: {
                 _id: { category: '$category', status: '$status' },

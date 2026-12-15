@@ -13,7 +13,7 @@ export default {
     const user = getCurrentUser();
     const banner = storeStatusBanner(user, store.state);
     const s = store.stats();
-    const beds = store.state.beds.filter((b) => (!cat || b.category === cat) && (!status || b.status === status) && (!q || includesText(`${b.no} ${b.patientId || ''} ${b.patientName || ''}`, q)));
+    const beds = store.state.beds.filter((b) => (!cat || b.category === cat) && (!status || b.status === status) && (!q || includesText(`${b.no} ${b.patientId || ''} ${b.patientName || ''} ${b.patientProblem || ''}`, q)));
     const categories = Object.entries(CATEGORIES).filter(([key]) => s.byCat[key]?.total > 0);
     const chips = beds.map((b) => `<button class="bed s-${b.status}" data-bed="${b.no}" title="Bed ${b.no}: ${b.status}" aria-label="Bed ${b.no}, ${b.status}">${b.no}</button>`).join('');
     return `<div class="page-h"><div><h1>Bed Management</h1><p>Reserved and Maintenance beds are never counted as Available.</p></div><button class="btn primary" id="add-bed" type="button">+ Add Bed</button></div>
@@ -36,7 +36,8 @@ export default {
       const bed = store.bed(Number(b.dataset.bed));
       if (bed.status === 'Occupied') {
         const label = bed.patientName ? `<strong>${esc(bed.patientName)}</strong> (${esc(bed.patientId)})` : `patient <strong>${esc(bed.patientId || 'Unknown')}</strong>`;
-        return openModal({ title: `Bed ${bed.no} (${CATEGORIES[bed.category].label})`, body: `<p>Occupied by ${label}. Occupied beds linked to a patient must be changed through the patient record.</p>` });
+        const problem = bed.patientProblem ? `<p><strong>Presenting problem:</strong> ${esc(bed.patientProblem)}</p>` : '';
+        return openModal({ title: `Bed ${bed.no} (${CATEGORIES[bed.category].label})`, body: `<p>Occupied by ${label}.</p>${problem}<p>Occupied beds linked to a patient must be changed through the patient record.</p>` });
       }
       const r = await openModal({
         title: `Bed ${bed.no} (${CATEGORIES[bed.category].label})`,

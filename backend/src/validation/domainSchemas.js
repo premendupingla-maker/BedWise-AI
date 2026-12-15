@@ -142,7 +142,7 @@ export const listBedsQuerySchema = z.object({
   category: z.enum(['', ...BED_CATEGORIES]).optional().default(''),
   status: z.enum(['', ...BED_STATUSES]).optional().default(''),
   page: z.coerce.number().int().min(1).optional().default(1),
-  limit: z.coerce.number().int().min(1).max(200).optional().default(200),
+  limit: z.coerce.number().int().min(1).max(500).optional().default(200),
 });
 
 export const createEscalationSchema = z.object({

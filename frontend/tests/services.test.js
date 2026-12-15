@@ -94,6 +94,8 @@ test('auth and store services synchronize with backend API responses without wri
 
   let patients = [];
   let beds = [];
+  let holdBedsRefresh = false;
+  let releaseBedsRefresh;
 
   globalThis.fetch = async (url, init = {}) => {
     const path = String(url).replace('http://localhost:4000/api/v1', '');
@@ -121,6 +123,11 @@ test('auth and store services synchronize with backend API responses without wri
       });
     }
     if (path.startsWith('/beds')) {
+      if (holdBedsRefresh) {
+        await new Promise((resolve) => {
+          releaseBedsRefresh = resolve;
+        });
+      }
       return new Response(JSON.stringify({ success: true, data: { items: beds } }), {
         status: 200,
       });
@@ -190,6 +197,7 @@ test('auth and store services synchronize with backend API responses without wri
     assert.equal(user.role, 'Doctor');
     assert.equal(getCurrentUser().username, 'drmaya');
 
+    holdBedsRefresh = true;
     const created = await store.registerPatient({
       name: 'Rahim Ahmed',
       age: 45,
@@ -199,6 +207,11 @@ test('auth and store services synchronize with backend API responses without wri
     });
     assert.equal(created.id, 'P-1');
     assert.equal(store.state.patients.length, 1);
+    assert.equal(store.stats().candidates, 0);
+
+    releaseBedsRefresh();
+    holdBedsRefresh = false;
+    await store.refresh();
     assert.equal(store.stats().candidates, 1);
 
     const recDetail = await store.loadRecommendation('R-1');

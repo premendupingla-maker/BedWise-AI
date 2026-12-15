@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { loadConfig } from './config/env.js';
 import { connectDatabase, disconnectDatabase } from './db/connection.js';
+import { seedInitialBeds } from './db/seedBeds.js';
 import { createApp } from './app.js';
 
 async function startServer() {
@@ -14,6 +15,7 @@ async function startServer() {
 
   try {
     await connectDatabase(config.mongoUri);
+    await seedInitialBeds();
   } catch (error) {
     const safeMessage = String(error?.message || 'Unknown connection error').replace(
       /mongodb(\+srv)?:\/\/[^@\s]+@/gi,

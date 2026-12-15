@@ -87,6 +87,7 @@ test('patient registration generates unique P-... IDs concurrently and derives s
   const ids = responses.map((r) => r.body.data.patient.id).sort();
   assert.deepEqual(ids, ['P-1', 'P-2', 'P-3']);
   assert.equal(responses[0].body.data.patient.type, 'candidate');
+  assert.equal(responses[0].body.data.patient.patientId, 'BEDWISE-P-1');
   assert.notEqual(responses[0].body.data.patient.createdBy, 'spoofed-id');
 
   const listRes = await request(app)

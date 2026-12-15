@@ -38,6 +38,7 @@ export function createHospitalService({
           try {
             const created = await repo.createPatient(
               {
+                patientId: `BEDWISE-${id}`,
                 id,
                 type: 'candidate',
                 bed: null,

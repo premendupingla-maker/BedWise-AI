@@ -7,6 +7,7 @@ import { createGeminiProvider } from '../src/services/geminiClient.js';
 import {
   buildDeidentifiedPromptPayload,
   evaluateAndSelectBed,
+  GEMINI_RESPONSE_JSON_SCHEMA,
   parseAndValidateGeminiOutput,
 } from '../src/services/recommendationMatcher.js';
 import { createRecommendationService } from '../src/services/recommendationService.js';
@@ -231,8 +232,9 @@ test('deterministic bed matcher picks only Available beds matching care capabili
   assert.deepEqual(insufficient.missing, ['Care requirements']);
 });
 
-test('geminiProvider retries transient errors with bounded attempts and stops on malformed output', async () => {
+test('geminiProvider retries transient server errors with bounded attempts and stops on malformed output', async () => {
   let calls = 0;
+  let requestParams;
   const config = createTestConfig({
     GEMINI_API_KEY: 'mock-key-value',
     GEMINI_TIMEOUT_MS: '1000',
@@ -244,11 +246,12 @@ test('geminiProvider retries transient errors with bounded attempts and stops on
     sleep: async () => {},
     sdkClient: {
       interactions: {
-        create: async () => {
+        create: async (params) => {
           calls += 1;
+          requestParams = params;
           if (calls < 3) {
-            const err = new Error('Rate limited');
-            err.status = 429;
+            const err = new Error('Temporarily unavailable');
+            err.status = 503;
             throw err;
           }
           return {
@@ -267,6 +270,33 @@ test('geminiProvider retries transient errors with bounded attempts and stops on
   const result = await provider.suggestBedCategory({ test: true });
   assert.equal(calls, 3);
   assert.equal(result.suggestedCategory, 'Oxygen');
+  assert.deepEqual(requestParams.response_format, {
+    type: 'text',
+    mime_type: 'application/json',
+    schema: GEMINI_RESPONSE_JSON_SCHEMA,
+  });
+
+  let rateLimitCalls = 0;
+  const rateLimitedProvider = createGeminiProvider({
+    geminiConfig: config.gemini,
+    sleep: async () => {},
+    sdkClient: {
+      interactions: {
+        create: async () => {
+          rateLimitCalls += 1;
+          const err = new Error('Quota exhausted');
+          err.status = 429;
+          throw err;
+        },
+      },
+    },
+  });
+
+  await assert.rejects(
+    () => rateLimitedProvider.suggestBedCategory({ test: true }),
+    (error) => error.code === 'AI_RATE_LIMITED'
+  );
+  assert.equal(rateLimitCalls, 1);
 
   // Timeout aborts and exhausts bounded retries
   let timeoutCalls = 0;

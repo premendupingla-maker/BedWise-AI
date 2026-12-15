@@ -45,7 +45,7 @@ function classifySdkError(error) {
 
   if (status === 429 || /rate limit|quota|resource_exhausted/i.test(msg)) {
     return new GeminiServiceError('AI_RATE_LIMITED', 'Gemini rate limit reached.', {
-      transient: true,
+      transient: false,
     });
   }
 
@@ -127,7 +127,11 @@ export function createGeminiProvider({
             max_output_tokens: geminiConfig.maxOutputTokens,
             temperature: 0.1,
           },
-          response_format: GEMINI_RESPONSE_JSON_SCHEMA,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: GEMINI_RESPONSE_JSON_SCHEMA,
+          },
         },
         {
           timeout_ms: geminiConfig.timeoutMs,

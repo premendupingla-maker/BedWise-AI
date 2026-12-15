@@ -115,7 +115,7 @@ export const store = {
       const [dashRes, patientsRes, bedsRes, recsRes, transfersRes, escRes] = await Promise.all([
         api.get('/dashboard'),
         api.get('/patients?limit=200'),
-        api.get('/beds?limit=200'),
+        api.get('/beds?limit=500'),
         api.get('/recommendations?limit=200'),
         api.get('/transfers?limit=200'),
         api.get('/escalations?limit=50'),
@@ -176,7 +176,9 @@ export const store = {
     const res = await api.post('/patients', data);
     const patient = res.data.patient;
     aiPollAttempts = 0;
-    await this.refresh();
+    upsertPatientRecord(patient);
+    emit();
+    this.refresh().catch(() => {});
     return patient;
   },
 

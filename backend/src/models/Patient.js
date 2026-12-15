@@ -10,6 +10,10 @@ import { positiveIntValidator, stripInternalFields, vitalsSchema } from './share
 
 const patientSchema = new mongoose.Schema(
   {
+    patientId: {
+      type: mongoose.Schema.Types.Mixed,
+      default: undefined,
+    },
     id: {
       type: String,
       required: [true, 'Patient ID is required.'],

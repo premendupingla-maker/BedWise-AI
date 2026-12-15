@@ -4,6 +4,10 @@ import { positiveIntValidator, stripInternalFields } from './shared.js';
 
 const bedSchema = new mongoose.Schema(
   {
+    bedNumber: {
+      type: mongoose.Schema.Types.Mixed,
+      default: undefined,
+    },
     no: {
       type: Number,
       required: [true, 'Bed number is required.'],
