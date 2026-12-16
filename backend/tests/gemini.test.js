@@ -384,6 +384,112 @@ test('registration returns promptly while background Gemini failure does not und
   assert.equal(JSON.stringify(healthRes.body).includes('mock-server-only-gemini-key'), false);
 });
 
+test('new candidate appears in recommendations with a capability match when Gemini quota is exhausted', async () => {
+  const scheduled = [];
+  const { app, sessions } = await setupGeminiTestApp({
+    geminiConfigOverrides: { GEMINI_MAX_RETRIES: '0' },
+    scheduleBackground: (fn) => scheduled.push(fn),
+    mockCreateInteraction: async () => {
+      const error = new Error('Quota exhausted');
+      error.status = 429;
+      throw error;
+    },
+  });
+  const staff = sessions['Hospital Staff'];
+  const doctor = sessions.Doctor;
+
+  await request(app)
+    .post('/api/v1/beds')
+    .set('Cookie', staff.cookieHeader)
+    .set('X-CSRF-Token', staff.csrfToken)
+    .send({ no: 70, category: 'General', status: 'Available' });
+  await request(app)
+    .post('/api/v1/beds')
+    .set('Cookie', staff.cookieHeader)
+    .set('X-CSRF-Token', staff.csrfToken)
+    .send({ no: 1, category: 'ICU', status: 'Available' });
+  const registration = await request(app)
+    .post('/api/v1/patients')
+    .set('Cookie', staff.cookieHeader)
+    .set('X-CSRF-Token', staff.csrfToken)
+    .send({
+      name: 'New Candidate',
+      age: 34,
+      gender: 'Female',
+      problem: 'Fever',
+      condition: 'Simple',
+      careReq: ['General nursing'],
+    });
+
+  assert.equal(registration.status, 201);
+  assert.equal(scheduled.length, 1);
+  await scheduled[0]();
+
+  const recommendations = await request(app)
+    .get('/api/v1/recommendations')
+    .set('Cookie', doctor.cookieHeader);
+  const recommendation = recommendations.body.data.items[0];
+  assert.equal(recommendations.status, 200);
+  assert.equal(recommendation.patientName, 'New Candidate');
+  assert.equal(recommendation.source, 'system');
+  assert.equal(recommendation.suggestedCategory, 'General');
+  assert.equal(recommendation.suggestedBed, 70);
+  assert.equal(recommendation.matches.General, 100);
+  assert.equal(recommendation.status, 'Pending');
+});
+
+test('non-critical candidate without care requirements gets a General baseline, but critical candidate does not', async () => {
+  const scheduled = [];
+  const { app, sessions } = await setupGeminiTestApp({
+    geminiConfigOverrides: { GEMINI_MAX_RETRIES: '0' },
+    scheduleBackground: (fn) => scheduled.push(fn),
+    mockCreateInteraction: async () => {
+      const error = new Error('Quota exhausted');
+      error.status = 429;
+      throw error;
+    },
+  });
+  const staff = sessions['Hospital Staff'];
+  const doctor = sessions.Doctor;
+
+  await request(app)
+    .post('/api/v1/beds')
+    .set('Cookie', staff.cookieHeader)
+    .set('X-CSRF-Token', staff.csrfToken)
+    .send({ no: 70, category: 'General', status: 'Available' });
+
+  for (const [name, condition, careReq] of [
+    ['Simple Candidate', 'Simple', []],
+    ['Critical Candidate', 'Critical', []],
+    ['Oxygen Candidate', 'Medium', ['Oxygen therapy']],
+  ]) {
+    await request(app)
+      .post('/api/v1/patients')
+      .set('Cookie', staff.cookieHeader)
+      .set('X-CSRF-Token', staff.csrfToken)
+      .send({ name, age: 40, gender: 'Female', problem: 'Fever', condition, careReq });
+    await scheduled[scheduled.length - 1]();
+  }
+
+  const recommendations = await request(app)
+    .get('/api/v1/recommendations')
+    .set('Cookie', doctor.cookieHeader);
+  const baseline = recommendations.body.data.items.find((item) => item.patientName === 'Simple Candidate');
+  const critical = recommendations.body.data.items.find((item) => item.patientName === 'Critical Candidate');
+  const oxygen = recommendations.body.data.items.find((item) => item.patientName === 'Oxygen Candidate');
+
+  assert.equal(baseline.suggestedCategory, 'General');
+  assert.equal(baseline.suggestedBed, 70);
+  assert.equal(baseline.status, 'Pending');
+  assert.ok(baseline.missing.includes('Recorded care requirements'));
+  assert.equal(critical.insufficient, true);
+  assert.equal(critical.suggestedBed, null);
+  assert.equal(oxygen.suggestedCategory, 'Oxygen');
+  assert.equal(oxygen.suggestedBed, null);
+  assert.equal(oxygen.insufficient, false);
+  assert.ok(oxygen.missing.includes('Available bed in the matching category'));
+});
+
 test('idempotency prevents duplicate concurrent reviews and retry endpoint respects rate limits and pending state', async () => {
   const config = createTestConfig({
     GEMINI_API_KEY: 'mock-key',
@@ -554,6 +660,42 @@ test('end-to-end recommendation fetch, human transfer approval/rejection, double
   assert.equal(docApprove.body.data.transfer.outcome, 'Approved');
   assert.equal(docApprove.body.data.transfer.approver, 'Dr. Maya (Doctor)');
 
+  assert.equal(tasks.length, 2);
+  await tasks[1]();
+  const admittedReview = (await request(app)
+    .get('/api/v1/recommendations?status=Pending')
+    .set('Cookie', doctor.cookieHeader)).body.data.items.find((item) => item.patientId === 'P-1');
+  assert.ok(admittedReview, 'admission should trigger a new review for the admitted patient');
+
+  const observationWhilePending = await request(app)
+    .post('/api/v1/patients/P-1/observations')
+    .set('Cookie', nurse.cookieHeader)
+    .set('X-CSRF-Token', nurse.csrfToken)
+    .send({ note: 'Monitoring update while decision is pending.', trend: 'stable' });
+  assert.equal(observationWhilePending.status, 201);
+  assert.equal(tasks.length, 2, 'a pending recommendation must not be duplicated');
+
+  const rejectAdmittedReview = await request(app)
+    .post(`/api/v1/recommendations/${admittedReview.id}/decide`)
+    .set('Cookie', doctor.cookieHeader)
+    .set('X-CSRF-Token', doctor.csrfToken)
+    .send({ action: 'reject' });
+  assert.equal(rejectAdmittedReview.status, 200);
+
+  const observationRes = await request(app)
+    .post('/api/v1/patients/P-1/observations')
+    .set('Cookie', nurse.cookieHeader)
+    .set('X-CSRF-Token', nurse.csrfToken)
+    .send({ note: 'Daily monitoring updated.', trend: 'stable', vitals: { spo2: 96 } });
+  assert.equal(observationRes.status, 201);
+  assert.equal(tasks.length, 3);
+  await tasks[2]();
+  const monitoringReview = (await request(app)
+    .get('/api/v1/recommendations?status=Pending')
+    .set('Cookie', doctor.cookieHeader)).body.data.items.find((item) => item.patientId === 'P-1');
+  assert.ok(monitoringReview, 'a saved observation should trigger a fresh review');
+  assert.equal(monitoringReview.reviewVersion, admittedReview.reviewVersion + 1);
+
   // Double-decision conflict
   const secondApprove = await request(app)
     .post(`/api/v1/recommendations/${rec.id}/decide`)
@@ -576,8 +718,9 @@ test('end-to-end recommendation fetch, human transfer approval/rejection, double
       condition: 'Medium',
       careReq: ['Oxygen therapy'],
     });
-  await tasks[1]();
-  const rec2 = (await request(app).get('/api/v1/recommendations?status=Pending').set('Cookie', nurse.cookieHeader)).body.data.items[0];
+  await tasks[3]();
+  const rec2 = (await request(app).get('/api/v1/recommendations?status=Pending').set('Cookie', nurse.cookieHeader))
+    .body.data.items.find((item) => item.patientId === 'P-2');
   const rejectRes = await request(app)
     .post(`/api/v1/recommendations/${rec2.id}/decide`)
     .set('Cookie', nurse.cookieHeader)

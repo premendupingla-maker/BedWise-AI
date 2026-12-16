@@ -6,9 +6,12 @@ import { badge, KIND, empty, openModal, confirmDialog, toast } from './ui.js';
 import { patientSummary } from './patientView.js';
 
 const cur = (r) => (r.fromBed ? `Bed ${r.fromBed} (${CATEGORIES[store.bed(r.fromBed)?.category]?.label || 'Unknown'})` : 'New Admission');
-const aiSuggestion = (r) => r.insufficient || !r.suggestedCategory
+const aiSuggestion = (r) =>
+  r.source === 'system' && r.missing?.includes('Recorded care requirements')
+    ? `<strong>General (baseline)</strong><br><small>${r.suggestedBed ? `Bed ${r.suggestedBed}` : 'No bed available'} · clinician confirmation required</small>`
+    : r.insufficient || !r.suggestedCategory
   ? badge('AI needs more information', 'gray')
-  : `<strong>${esc(CATEGORIES[r.suggestedCategory].label)}</strong><br><small>AI suggestion · ${r.suggestedBed ? `Bed ${r.suggestedBed}` : 'No confirmed bed'}</small>`;
+  : `<strong>${esc(CATEGORIES[r.suggestedCategory].label)}</strong><br><small>${r.source === 'system' ? 'Care-fit score' : 'AI match score'}: ${Number(r.matches?.[r.suggestedCategory]) || 0}% · ${r.suggestedBed ? `Bed ${r.suggestedBed}` : 'No confirmed bed'}</small>`;
 const approval = (r) => (r.status === 'Pending' ? '<span class="np">Awaiting doctor/nurse decision</span>'
   : `${esc(r.approvedBy)}<br><small>${fmt(r.decidedAt)}</small>`);
 const mainReason = (r) => {
@@ -86,7 +89,7 @@ export function renderRecTable(recs, { compact = false } = {}) {
         <button class="btn danger-o small" data-act="reject" data-id="${r.id}" ${noReject ? 'disabled' : ''}>Reject</button>
         <button class="btn ghost small" data-act="view" data-id="${r.id}">View Details</button></td></tr>`;
   }).join('');
-  return `<div class="table-wrap rec-wrap"><table><thead><tr><th>Patient</th><th>Type</th><th>Current Bed</th><th>AI Suggestion</th>
+  return `<div class="table-wrap rec-wrap"><table><thead><tr><th>Patient</th><th>Type</th><th>Current Bed</th><th>Bed Recommendation</th>
     ${compact ? '' : '<th>Doctor Selection</th><th>Main Reason</th>'}<th>Status</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
@@ -94,18 +97,18 @@ function details(r, loadedPatient = null) {
   const p = loadedPatient || store.patient(r.patientId) || { id: r.patientId, name: r.patientName || r.patientId, careReq: [] };
   const allMatches = r.insufficient ? badge('Insufficient Information', 'gray')
     : Object.entries(r.matches || {}).map(([k, v]) => `<div class="match ${k === r.suggestedCategory ? 'top' : ''}"><span>${CATEGORIES[k]?.label || k}</span><b>${v}%</b></div>`).join('');
-  return `<div class="notice">AI only suggests a bed category. The doctor or authorised nurse makes the final choice.</div>
+  return `<div class="notice">Bed-fit scores reflect recorded care requirements. Recommendations are advisory; the doctor or authorised nurse makes the final decision.</div>
     <h3>${esc(p.name)} <small>${esc(p.id)}</small></h3>
-    <dl class="dl"><div><dt>AI Suggestion</dt><dd>${r.insufficient ? NP : CATEGORIES[r.suggestedCategory]?.label || NP}</dd></div>
-      <div><dt>AI Bed</dt><dd>${r.suggestedBed ? `Bed ${r.suggestedBed}` : NP}</dd></div>
+    <dl class="dl"><div><dt>Suggested bed type</dt><dd>${r.insufficient ? NP : CATEGORIES[r.suggestedCategory]?.label || NP}</dd></div>
+      <div><dt>Suggested bed number</dt><dd>${r.suggestedBed ? `Bed ${r.suggestedBed}` : NP}</dd></div>
       <div><dt>Status</dt><dd>${badge(r.status, KIND[r.status])}</dd></div></dl>
-    <details class="detail-expand"><summary>See more — patient and AI details</summary>
+    <details class="detail-expand"><summary>See more — patient and matching details</summary>
       <h3>Patient information</h3>${patientSummary(p)}
       <h3>Recommendation ${esc(r.id)}</h3><dl class="dl">
         <div><dt>Match by bed type</dt><dd>${allMatches}</dd></div>
         <div><dt>Recorded care requirements</dt><dd>${p.careReq?.length ? esc(p.careReq.join(', ')) : 'Not recorded'}</dd></div>
         <div class="full"><dt>Missing information</dt><dd>${r.missing?.length ? esc(r.missing.join(', ')) : 'None'}</dd></div>
-        <div class="full"><dt>Full AI explanation</dt><dd>${esc(r.reason || 'No explanation recorded.')}</dd></div>
+        <div class="full"><dt>Recommendation details</dt><dd>${esc(r.reason || 'No explanation recorded.')}</dd></div>
         ${r.humanCategory ? `<div><dt>Doctor-selected type</dt><dd>${esc(CATEGORIES[r.humanCategory]?.label || r.humanCategory)}</dd></div><div><dt>Doctor-selected bed</dt><dd>Bed ${r.humanBed}</dd></div>` : ''}
       </dl>
     </details>`;

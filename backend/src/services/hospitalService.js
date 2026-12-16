@@ -201,7 +201,7 @@ export function createHospitalService({
     },
 
     async addObservation(patientId, input, actorUser) {
-      return withTransaction(async (session) => {
+      const result = await withTransaction(async (session) => {
         const patient = await repo.findPatientById(patientId, session);
         if (!patient) {
           throw new ApiError(404, 'PATIENT_NOT_FOUND', `Patient ${patientId} was not found.`);
@@ -262,6 +262,9 @@ export function createHospitalService({
           },
         };
       });
+
+      await recommendationService?.refreshPatientReview(patientId).catch(() => {});
+      return result;
     },
 
     async listBeds(query) {
@@ -432,7 +435,7 @@ export function createHospitalService({
     },
 
     async decideRecommendation(recId, input, actorUser) {
-      return withTransaction(async (session) => {
+      const result = await withTransaction(async (session) => {
         const rec = await repo.findRecommendationById(recId, session);
         if (!rec) {
           throw new ApiError(
@@ -646,6 +649,12 @@ export function createHospitalService({
           throw error;
         }
       });
+
+      if (input.action === 'approve' && result.patient?.type === 'admitted') {
+        await recommendationService?.refreshPatientReview(result.patient.id).catch(() => {});
+      }
+
+      return result;
     },
   };
 }

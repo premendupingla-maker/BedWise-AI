@@ -64,9 +64,10 @@ cp .env.example .env
 ## Gemini Advisory & Failure Behavior
 
 1. **Background non-blocking execution:** `POST /api/v1/patients` persists the patient immediately and schedules AI review asynchronously. If `GEMINI_API_KEY` is unset or Gemini fails/times out, registration succeeds normally, `aiReviewStatus` reflects `'unavailable'` or `'failed'`, and monitoring, bed management, and manual emergency escalation remain fully operational.
-2. **De-identification:** Prompts exclude direct identifiers (`name`, `patientId` `P-...`, `email`, staff names, free-text notes) and set `store: false`.
-3. **Strict schema & deterministic bed matching:** Gemini responses are parsed with a strict Zod schema (`insufficient`, `suggestedCategory`, `rationale`, `missingInformation` only) and sanitized. The server verifies that `suggestedCategory` satisfies recorded `careReq` capabilities and deterministically selects an `Available` bed (never `Reserved`, `Occupied`, `Maintenance`, or `Retired`). Insufficient data or capability mismatches clear `suggestedBed` and flag the recommendation for human clinical review.
-4. **Duplicate prevention:** Unique index `{ patientId: 1, reviewVersion: 1 }` and an in-flight review map prevent duplicate concurrent recommendations for the same patient/review version.
+2. **Quota errors:** A Gemini `429` is an upstream Google AI project/model quota or rate limit, not the backend's retry-button limit. Rotating a key in the same project may not change that quota; check the selected model's availability, project limits, and billing. Demo recommendations can be seeded without calling Gemini.
+3. **De-identification:** Prompts exclude direct identifiers (`name`, `patientId` `P-...`, `email`, staff names, free-text notes) and set `store: false`.
+4. **Strict schema & deterministic bed matching:** Gemini responses are parsed with a strict Zod schema (`insufficient`, `suggestedCategory`, `rationale`, `missingInformation` only) and sanitized. The server verifies that `suggestedCategory` satisfies recorded `careReq` capabilities and deterministically selects an `Available` bed (never `Reserved`, `Occupied`, `Maintenance`, or `Retired`). Insufficient data or capability mismatches clear `suggestedBed` and flag the recommendation for human clinical review.
+5. **Duplicate prevention:** Unique index `{ patientId: 1, reviewVersion: 1 }` and an in-flight review map prevent duplicate concurrent recommendations for the same patient/review version.
 
 ## Commands
 
@@ -78,7 +79,11 @@ npm run dev        # run server with Node watch mode
 npm start          # run server
 npm run check      # syntax-check all src/ and tests/ JS files
 npm test           # run focused unit/API/model/mocked-Gemini tests
+npm run seed:demo-admissions # create synthetic patients for demonstration
+npm run seed:demo-workflow   # add pending care-fit recommendations for clinician review
 ```
+
+Run the demo seed commands only against a demo database. The workflow examples use `source: system`; their percentage is calculated from recorded care requirements and bed capabilities, not from Gemini. They remain pending until a signed-in doctor or nurse makes a decision.
 
 ## Role & Permission Matrix
 

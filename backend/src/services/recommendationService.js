@@ -3,6 +3,7 @@ import {
   buildDeidentifiedPromptPayload,
   evaluateAndSelectBed,
 } from './recommendationMatcher.js';
+import { BED_CATEGORIES, CATEGORY_CAPABILITIES } from '../config/constants.js';
 
 export function createRecommendationService({
   repo,
@@ -10,6 +11,123 @@ export function createRecommendationService({
   scheduleBackground = (fn) => setImmediate(fn),
 }) {
   const inFlightReviews = new Map();
+
+  async function createCapabilityFallback(patientId, reviewVersion) {
+    try {
+      const existing = await repo.findRecommendationByPatientAndVersion(patientId, reviewVersion);
+      if (existing) return existing;
+
+      const patient = await repo.findPatientById(patientId);
+      if (!patient || patient.type === 'discharged') return null;
+
+      const bedsResult = await repo.listBeds({ page: 1, limit: 200 });
+      const required = Array.isArray(patient.careReq) ? patient.careReq : [];
+      const candidates = BED_CATEGORIES.filter(
+        (category) =>
+          required.length > 0 &&
+          required.every((requirement) => CATEGORY_CAPABILITIES[category]?.includes(requirement))
+      ).sort((left, right) => {
+        const intensityOrder = ['General', 'Oxygen', 'Cardiac', 'ICU'];
+        return intensityOrder.indexOf(left) - intensityOrder.indexOf(right);
+      });
+      let availableCandidate = null;
+      for (const category of candidates) {
+        const bed = bedsResult.items
+          .filter(
+            (item) =>
+              item.category === category &&
+              item.status === 'Available' &&
+              item.no !== patient.bed &&
+              !item.patientId &&
+              !item.patientRef
+          )
+          .sort((left, right) => left.no - right.no)[0];
+        if (bed) {
+          availableCandidate = { category, bed };
+          break;
+        }
+      }
+      const matchingCategory = availableCandidate?.category || candidates[0] || null;
+
+      const baselineBed =
+        !availableCandidate &&
+        required.length === 0 &&
+        patient.type === 'candidate' &&
+        patient.condition !== 'Critical'
+          ? bedsResult.items
+              .filter(
+                (bed) =>
+                  bed.category === 'General' &&
+                  bed.status === 'Available' &&
+                  !bed.patientId &&
+                  !bed.patientRef
+              )
+              .sort((left, right) => left.no - right.no)[0]
+          : null;
+
+      const hasCareRequirements = required.length > 0;
+      const validatedOutput = matchingCategory
+        ? {
+            insufficient: false,
+            suggestedCategory: matchingCategory,
+            rationale: availableCandidate
+              ? 'Gemini is unavailable. This match uses recorded care requirements and bed capabilities only; clinician review is required.'
+              : 'The recorded care requirements match this bed category, but no bed in that category is currently available. Clinician review is required.',
+            missingInformation: availableCandidate ? [] : ['Available bed in the matching category'],
+          }
+        : baselineBed
+          ? {
+              insufficient: false,
+              suggestedCategory: 'General',
+              rationale: 'No care requirements were recorded. A General bed is shown as a baseline only; a clinician must confirm suitability.',
+              missingInformation: ['Recorded care requirements'],
+            }
+          : {
+            insufficient: true,
+            suggestedCategory: null,
+            rationale: 'Gemini is unavailable and no suitable available bed can be confirmed from the recorded care requirements. Clinician review is required.',
+            missingInformation: hasCareRequirements
+              ? ['Suitable available bed matching all recorded care requirements']
+              : ['Recorded care requirements'],
+          };
+      const matched = evaluateAndSelectBed({
+        validatedOutput,
+        patient,
+        beds: bedsResult.items,
+      });
+      if (baselineBed) {
+        matched.suggestedBed = baselineBed.no;
+        matched.suggestedBedRef = baselineBed._id ? String(baselineBed._id) : null;
+      }
+      const sequence = await repo.nextSequence('recommendation');
+
+      try {
+        const recommendation = await repo.createRecommendation({
+          ...matched,
+          id: `R-${sequence}`,
+          source: 'system',
+          reviewVersion,
+        });
+        await repo.createActivity({
+          text: `Bed capability match ${recommendation.id} ready for ${patient.name} (${patient.id})`,
+          action: 'recommendation.create',
+          entityType: 'recommendation',
+          entityId: recommendation.id,
+          actorRef: null,
+          actor: 'Bed Capability Matching',
+          at: new Date(),
+        }).catch(() => {});
+        return recommendation;
+      } catch (error) {
+        if (error?.code === 11000) {
+          return repo.findRecommendationByPatientAndVersion(patientId, reviewVersion);
+        }
+        throw error;
+      }
+    } catch {
+      return null;
+    }
+  }
 
   async function runReview(patientId, reviewVersion) {
     const key = `${patientId}:${reviewVersion}`;
@@ -20,12 +138,13 @@ export function createRecommendationService({
     const job = (async () => {
       try {
         if (!geminiProvider.isConfigured()) {
+          const recommendation = await createCapabilityFallback(patientId, reviewVersion);
           await repo.updatePatientAiStatus(patientId, {
             aiReviewStatus: 'unavailable',
-            aiReviewError: '',
+            aiReviewError: recommendation ? 'Showing a care-fit match; Gemini is unavailable.' : '',
             aiReviewUpdatedAt: new Date(),
           });
-          return null;
+          return recommendation;
         }
 
         const existingForVersion = await repo.findRecommendationByPatientAndVersion(
@@ -133,7 +252,7 @@ export function createRecommendationService({
           error?.code === 'AI_TIMEOUT'
             ? 'AI review timed out. You can retry.'
             : error?.code === 'AI_RATE_LIMITED'
-              ? 'AI service rate limit reached. Please retry shortly.'
+              ? 'Gemini quota or rate limit reached. Check the Google AI project, selected model quota, and billing; a new key in the same project may have the same limit.'
               : error?.code === 'AI_MALFORMED_OUTPUT' || error?.code === 'AI_INVALID_OUTPUT'
                 ? 'AI returned an invalid response format. Please retry or review manually.'
                 : 'AI recommendation service is currently unavailable. Please retry or review manually.';
@@ -146,7 +265,7 @@ export function createRecommendationService({
           })
           .catch(() => {});
 
-        return null;
+        return createCapabilityFallback(patientId, reviewVersion);
       } finally {
         inFlightReviews.delete(key);
       }
@@ -158,19 +277,6 @@ export function createRecommendationService({
 
   return {
     triggerBackgroundReview(patientId, reviewVersion = 1) {
-      if (!geminiProvider.isConfigured()) {
-        scheduleBackground(() => {
-          repo
-            .updatePatientAiStatus(patientId, {
-              aiReviewStatus: 'unavailable',
-              aiReviewError: '',
-              aiReviewUpdatedAt: new Date(),
-            })
-            .catch(() => {});
-        });
-        return;
-      }
-
       scheduleBackground(() => {
         runReview(patientId, reviewVersion).catch(() => {});
       });
@@ -178,6 +284,27 @@ export function createRecommendationService({
 
     runReviewForTest(patientId, reviewVersion = 1) {
       return runReview(patientId, reviewVersion);
+    },
+
+    async refreshPatientReview(patientId) {
+      if (!geminiProvider.isConfigured()) return { queued: false, unavailable: true };
+
+      const patient = await repo.findPatientById(patientId);
+      if (!patient || patient.type === 'discharged') return { queued: false };
+
+      const pendingRec = await repo.findPendingRecommendationByPatientId(patientId);
+      if (pendingRec) return { queued: false, alreadyPending: true };
+
+      const currentKey = `${patientId}:${patient.reviewVersion || 1}`;
+      if (patient.aiReviewStatus === 'pending' || inFlightReviews.has(currentKey)) {
+        return { queued: false, inProgress: true };
+      }
+
+      const claimed = await repo.claimPatientForAiRetry(patientId);
+      if (!claimed) return { queued: false, inProgress: true };
+
+      this.triggerBackgroundReview(patientId, claimed.reviewVersion);
+      return { queued: true, reviewVersion: claimed.reviewVersion };
     },
 
     async getAiStatus() {
